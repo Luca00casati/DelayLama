@@ -1,4 +1,5 @@
 #include "DelayLamaAudio.h"
+#include "X87.h"
 #include "PluginConfig.h"
 #include "core/PluginConfig.h"
 #include <cmath>
@@ -245,8 +246,13 @@ namespace Core {
         int tableSize = this->decayTableSize;
 
         if (this->decayTable != nullptr) {
+            // pow(2.718281828, -x) through the CRT's _CIpow, not exp()
             for (i = 0; i < tableSize; ++i) {
-                this->decayTable[i] = (float)::exp(-i * decayFactor);
+#ifdef DELAYLAMA_NATIVE_X87
+                this->decayTable[i] = (float)::pow(2.718281828, -((double)i * decayFactor));
+#else
+                this->decayTable[i] = (float)X87::pow(2.718281828, -((double)i * decayFactor));
+#endif
             }
         }
 
@@ -257,8 +263,11 @@ namespace Core {
         }
 
         for (i = 0; i < this->formantWaveSize; ++i) {
-            double value = sin((i * kPi2) / (double)this->formantWaveSize);
-            this->formantWave[i] = (float)value;
+#ifdef DELAYLAMA_NATIVE_X87
+            this->formantWave[i] = (float)sin(i * 6.283185307 / this->formantWaveSize);
+#else
+            this->formantWave[i] = X87::toFloat(X87::fsin(i * 6.283185307 / this->formantWaveSize));
+#endif
         }
 
         this->formantWaveStepsPerHz = (float)this->formantWaveSize / (float)this->pluginSampleRate;
@@ -273,8 +282,13 @@ namespace Core {
         double envPhase1 = 0.0;
         for (i = 0; i < this->numSamples; ++i) {
             double phase = i * 6.283185307;
-            this->fixedFormantBuffer[i] = (float)sin(phase / (this->pluginSampleRate * 0.00020202021f)) * this->decayTable[(long)envPhase1];
-            this->fixedFormantBuffer[i] += (float)sin(phase / (this->pluginSampleRate * 0.00026315788f)) * this->decayTable[(long)envPhase2];
+#ifdef DELAYLAMA_NATIVE_X87
+            this->fixedFormantBuffer[i] = (float)(sin(phase / ((double)this->pluginSampleRate * 0.00020202021f)) * this->decayTable[(long)envPhase1]);
+            this->fixedFormantBuffer[i] = (float)(sin(phase / ((double)this->pluginSampleRate * 0.00026315788f)) * this->decayTable[(long)envPhase2] + this->fixedFormantBuffer[i]);
+#else
+            this->fixedFormantBuffer[i] = (float)X87::mul(X87::fsin(phase / ((double)this->pluginSampleRate * 0.00020202021f)), this->decayTable[(long)envPhase1]);
+            this->fixedFormantBuffer[i] = (float)(X87::mul(X87::fsin(phase / ((double)this->pluginSampleRate * 0.00026315788f)), this->decayTable[(long)envPhase2]) + this->fixedFormantBuffer[i]);
+#endif
             envPhase1 += 3.0f;
             envPhase2 += 3.6f;
         }
@@ -287,7 +301,11 @@ namespace Core {
         }
 
         for (i = 0; i < this->sineTableSize; ++i) {
-            this->sineTable[i] = sinf(((float)i * 6.283185307f) / (float)this->sineTableSize);
+#ifdef DELAYLAMA_NATIVE_X87
+            this->sineTable[i] = (float)sin(i * 6.283185307 / this->sineTableSize);
+#else
+            this->sineTable[i] = X87::toFloat(X87::fsin(i * 6.283185307 / this->sineTableSize));
+#endif
         }
 
         // Envelope Generator (ADSR style shaping)
@@ -308,17 +326,22 @@ namespace Core {
         const int attackSamples = this->attackSamples;
         if (attackSamples > 0) {
             for (i = 0; i < attackSamples; ++i) {
-                double phase = (static_cast<double>(i) * kPi) / static_cast<double>(attackSamples);
-                float value = static_cast<float>(0.5 * (1.0 - cos(phase)));
-                this->grainWindow[i] = value;
+#ifdef DELAYLAMA_NATIVE_X87
+                this->grainWindow[i] = (float)((1.0 - cos(i * 3.141592654 / attackSamples)) * 0.5);
+#else
+                this->grainWindow[i] = (float)(X87::rsub(1.0, X87::fcos(i * 3.141592654 / attackSamples)) * 0.5);
+#endif
             }
         }
 
         // Apply Release Phase (Cosine shaping)
+        // 1 - cos(pi * (idx + release) / release), as the original computes it
         for (int idx = this->sustainStart; idx < this->numSamples; ++idx) {
-            double phase = (static_cast<double>(idx) * kPi) / static_cast<double>(this->releaseSamples);
-            float value = static_cast<float>(0.5 * (1.0 + cos(phase)));
-            this->grainWindow[idx] = value;
+#ifdef DELAYLAMA_NATIVE_X87
+            this->grainWindow[idx] = (float)((1.0 - cos((idx + this->releaseSamples) * 3.141592654 / this->releaseSamples)) * 0.5);
+#else
+            this->grainWindow[idx] = (float)(X87::rsub(1.0, X87::fcos((idx + this->releaseSamples) * 3.141592654 / this->releaseSamples)) * 0.5);
+#endif
         }
         
         // Pitch/Frequency Lookup Table
@@ -327,10 +350,13 @@ namespace Core {
             this->frequencyTable = new float[this->frequencyTableSize];
         }
 
-        // MIDI to frequency conversion: f = 8.175798916 * 2^(i / 12)
+        // MIDI to frequency in 1/32 semitones: f = 8.175798916 * 1.059463094^(i / 32)
         for (i = 0; i < this->frequencyTableSize; ++i) {
-            double exponent = static_cast<double>(i) / 12.0;
-            this->frequencyTable[i] = static_cast<float>(kMidiNote0Frequency * pow(2.0, static_cast<double>(i) / 384.0));
+#ifdef DELAYLAMA_NATIVE_X87
+            this->frequencyTable[i] = (float)(pow(1.059463094, i * 0.03125) * 8.175798916);
+#else
+            this->frequencyTable[i] = (float)(X87::pow(1.059463094, i * 0.03125) * 8.175798916);
+#endif
         }
 
         // Formant Control Points Setup (Vowel filters)
@@ -445,8 +471,8 @@ namespace Core {
         this->isGlideActive = false;
         this->isSinging = false;
         this->vowelBufferNeedsUpdate = true;
-        this->currentMidiEventData1 = 0;
-        this->currentMidiEventData2 = 1;
+        this->currentMidiEventData1 = 1;
+        this->currentMidiEventData2 = 0;
         this->outputGain = 0.1f;
         this->padVowelDirty = false;
         this->padPitchDirty = false;
@@ -691,14 +717,16 @@ namespace Core {
             while (this->delayReadIndexR < 0)
                 this->delayReadIndexR += delaySize;
 
-            this->stereoDelayLBuffer[this->delayWriteIndex] = (this->stereoDelayLBuffer[this->delayReadIndexL] * this->delayFeedback + this->voiceBuffer[this->voiceReadIndex]) * this->delay;
-            this->stereoDelayRBuffer[this->delayWriteIndex] = (this->stereoDelayRBuffer[this->delayReadIndexR] * this->delayFeedback + this->voiceBuffer[this->voiceReadIndex]) * this->delay;
+            // The original keeps these expressions on the x87 stack and rounds to float once;
+            // double does the same at its 53-bit precision.
+            this->stereoDelayLBuffer[this->delayWriteIndex] = (float)(((double)this->stereoDelayLBuffer[this->delayReadIndexL] * this->delayFeedback + this->voiceBuffer[this->voiceReadIndex]) * this->delay);
+            this->stereoDelayRBuffer[this->delayWriteIndex] = (float)(((double)this->stereoDelayRBuffer[this->delayReadIndexR] * this->delayFeedback + this->voiceBuffer[this->voiceReadIndex]) * this->delay);
             this->delayWriteIndex++;
 
             // The output gain depends slightly on the pitch
-            outLeft[i] = (this->voiceBuffer[this->voiceReadIndex] + this->stereoDelayLBuffer[this->delayReadIndexL]) * (((float)(this->glidePitch * -0.013888889f) + 2.0f) * this->outputGain);
+            outLeft[i] = (float)(((double)this->voiceBuffer[this->voiceReadIndex] + this->stereoDelayLBuffer[this->delayReadIndexL]) * (((double)this->glidePitch * -0.013888889f + 2.0f) * this->outputGain));
             this->delayReadIndexL++;
-            outRight[i] = (this->voiceBuffer[this->voiceReadIndex] + this->stereoDelayRBuffer[this->delayReadIndexR]) * (((float)(this->glidePitch * -0.013888889f) + 2.0f) * this->outputGain);
+            outRight[i] = (float)(((double)this->voiceBuffer[this->voiceReadIndex] + this->stereoDelayRBuffer[this->delayReadIndexR]) * (((double)this->glidePitch * -0.013888889f + 2.0f) * this->outputGain));
             this->delayReadIndexR++;
 
             this->voiceBuffer[this->voiceReadIndex] = 0;
@@ -1056,15 +1084,17 @@ namespace Core {
                 int p1 = p[0];
                 int p2 = p[1];
                 int p0 = p[-1];
-                float a = (float)((p1 - p2) * 3 - p0 + p3) * 0.5f;
-                float b = (float)p2 + (float)p2 + p0 - (float)((p1 + p3 + p1 * 4) / 2);
-                float c = (float)(p2 - p0) * 0.5f;
-                float d = (float)p1;
+                // The original keeps the coefficients and t on the x87 stack and rounds only the
+                // result to float; double does the same at its 53-bit precision.
+                double a = (double)((p1 - p2) * 3 - p0 + p3) * 0.5f;
+                double b = (double)p2 + p2 + p0 - (p1 + p3 + p1 * 4) / 2;
+                double c = (double)(p2 - p0) * 0.5f;
+                double d = (double)p1;
                 float* out = outSamples;
                 do {
-                    float t = ((float)x - start) * 0.003125f;
+                    double t = ((double)x - start) * 0.003125f;
                     x++;
-                    *out++ = ((t * a + b) * t + c) * t + d;
+                    *out++ = (float)(((t * a + b) * t + c) * t + d);
                 } while (x < end);
             }
             segment++;
@@ -1181,8 +1211,9 @@ namespace Core {
         float resonanceGain = (float)(this->headSize * 0.5 + 0.75);
         this->headSizeScale = resonanceGain;
 
-        // Convert vowel index to integer for the formant frequency table lookup
-        int tableIndex = static_cast<int>(vowelIndex);
+        // Convert vowel index to integer for the formant frequency table lookup (the original
+        // truncates the unrounded product, not the float it stores)
+        int tableIndex = static_cast<int>((double)vowelX * kTableIndexMax);
 
         // Per-formant frequency (Hz-ish) at this vowel position, converted to
         // formantWave-table steps per sample via formantWaveStepsPerHz (steps per Hz).
@@ -1219,8 +1250,9 @@ namespace Core {
             }
 
             // Formant 2 (F2)
-            this->grainBuffer[i] += this->formantWave[static_cast<int>(glotPhase2)] *
-                                         this->decayTable[static_cast<int>(envPhase2)];
+            // (the original adds the product unrounded, then stores to float once)
+            this->grainBuffer[i] = (float)((double)this->formantWave[static_cast<int>(glotPhase2)] *
+                                         this->decayTable[static_cast<int>(envPhase2)] + this->grainBuffer[i]);
             envPhase2 += this->formant2Bandwidth;
             glotPhase2 += glotStep2;
             if (glotPhase2 >= this->formantWaveSize) {
@@ -1228,8 +1260,8 @@ namespace Core {
             }
 
             // Formant 3 (F3)
-            this->grainBuffer[i] += this->formantWave[static_cast<int>(glotPhase3)] *
-                                         this->decayTable[static_cast<int>(envPhase3)];
+            this->grainBuffer[i] = (float)((double)this->formantWave[static_cast<int>(glotPhase3)] *
+                                         this->decayTable[static_cast<int>(envPhase3)] + this->grainBuffer[i]);
             envPhase3 += this->formant3Bandwidth;
             glotPhase3 += glotStep3;
             if (glotPhase3 >= this->formantWaveSize) {

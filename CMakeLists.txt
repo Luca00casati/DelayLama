@@ -112,6 +112,16 @@ if(MINGW)
     target_link_options(DelayLama PRIVATE -static -static-libgcc -static-libstdc++)
 endif()
 
+# The audio reproduces the original bit for bit with IEEE double/float arithmetic in program
+# order (see src/core/X87.h): no fused multiply-add, and SSE2 rather than the x87 on 32-bit
+# GCC (MSVC already uses SSE2 by default).
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    add_compile_options(-ffp-contract=off)
+    if(CMAKE_SIZEOF_VOID_P EQUAL 4)
+        add_compile_options(-msse2 -mfpmath=sse)
+    endif()
+endif()
+
 ### Tests ### 
 add_library(DelayLamaCore STATIC ${SOURCES})
 target_compile_definitions(DelayLamaCore PRIVATE NOT_ORIGINAL_BUILD)

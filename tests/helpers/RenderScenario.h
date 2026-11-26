@@ -42,6 +42,12 @@ namespace RenderScenario {
     };
 
     const int kSampleRate = 44100;
+
+    // The sample rate the host reports and sets (the reference renders use 44100 and 48000).
+    inline float& sampleRate() {
+        static float fs = (float)kSampleRate;
+        return fs;
+    }
     const int kBlockSize = 512;
     const int kBlocks = 100;  // ~1.16 seconds
 
@@ -49,7 +55,7 @@ namespace RenderScenario {
     inline intptr_t hostCallback(Plugin*, int32_t opcode, int32_t, intptr_t, void*, float) {
         switch (opcode) {
             case 1:  return 2300;          // audioMasterVersion
-            case 16: return kSampleRate;   // audioMasterGetSampleRate
+            case 16: return (intptr_t)sampleRate();   // audioMasterGetSampleRate
             case 17: return kBlockSize;    // audioMasterGetBlockSize
             default: return 0;
         }
@@ -105,7 +111,7 @@ namespace RenderScenario {
     inline std::vector<float> render(Plugin* plugin, SetupHook afterSetup = 0) {
         std::vector<float> out;
         plugin->dispatcher(plugin, 0, 0, 0, 0, 0.0f);                     // effOpen
-        plugin->dispatcher(plugin, 10, 0, 0, 0, (float)kSampleRate);      // effSetSampleRate
+        plugin->dispatcher(plugin, 10, 0, 0, 0, sampleRate());            // effSetSampleRate
         plugin->dispatcher(plugin, 11, 0, kBlockSize, 0, 0.0f);           // effSetBlockSize
         plugin->dispatcher(plugin, 12, 0, 1, 0, 0.0f);                    // effMainsChanged (on)
         if (afterSetup)

@@ -193,3 +193,27 @@ Glide - Delay - Voice
 
 close window - v1.1
 ```
+## Bit-exact audio
+
+The recreation's output is identical to the original's, sample for sample, at any sample rate,
+host block size and program, in 32 and 64-bit builds (checked against the original under Wine,
+with renders at 22.05, 32, 44.1, 48 and 96 kHz, host blocks of 37 to 512 samples, the XY pad,
+extreme notes and controllers). What that takes:
+
+- The synthesis tables are built like the original's x87 code: `fsin`/`fcos` results kept at 64
+  bits (with the FPU's 66-bit pi in the argument reduction) and the CRT's `_CIpow`, exactly as
+  computed by `src/core/X87.cpp` with double-double arithmetic. The formulas follow the original
+  instruction by instruction: the decay table is `pow(2.718281828, -i * f)`, the frequency table
+  `pow(1.059463094, i / 32) * 8.175798916`, the release window `1 - cos(pi * (i + r) / r)`, and the
+  constants are the original's doubles (6.283185307, 3.141592654), not floats.
+- Everywhere else the original keeps intermediate values on the x87 stack and rounds to float
+  only when it stores; the code does the same with `double` (53-bit, like the original at a
+  Windows host's precision control), e.g. the grain synthesis adds each formant to the unrounded
+  product, and the output and delay lines are one rounding each.
+- Builds must use IEEE double arithmetic in program order: SSE2 (the default for MSVC; set for
+  32-bit MinGW in CMakeLists.txt) and no fused multiply-add contraction.
+
+The original itself depends on the host's FPU precision at some sample rates: at 48 kHz its grain
+envelope's sustain point is `(int)(48000 * 0.013)`, 624 at the 53-bit precision of a Windows host
+(MSVC-built) but 623 at 64 bits. The references are rendered like a Windows host
+(`tools/render_reference.cpp` sets the control word to 0x27f).
