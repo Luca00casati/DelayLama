@@ -151,10 +151,12 @@ if(DELAYLAMA_BUILD_TESTS)
 
     include(FetchContent)
 
+    # Release archives instead of git clones: a few hundred KB each, versus
+    # the full repo history a clone pulls down.
     FetchContent_Declare(
         googletest
-        GIT_REPOSITORY https://github.com/google/googletest.git
-        GIT_TAG        v1.17.0
+        URL https://github.com/google/googletest/archive/refs/tags/v1.17.0.tar.gz
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
     )
 
     # Prevent GTest from overriding compiler/linker settings
@@ -164,8 +166,8 @@ if(DELAYLAMA_BUILD_TESTS)
 
     FetchContent_Declare(
         nlohmann_json
-        GIT_REPOSITORY https://github.com/nlohmann/json.git
-        GIT_TAG        v3.12.0
+        URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
     )
 
     FetchContent_MakeAvailable(nlohmann_json)
